@@ -18,7 +18,7 @@ makes) and it turns those off **before** the app starts, then turns them back on
 - **Protected apps:** pick the apps that complain about developer options.
 - **Home screen shortcuts** that open an app with developer options already off.
 - **Turns them back on automatically** when you leave the app (uses Usage Access).
-- **Optionally turns off USB debugging too**, since some apps check that as well.
+- **Optionally turns off USB debugging and wireless debugging (Android 11+) too**, since some apps check those as well.
 - **Pauses accessibility services** you choose. Nothing is paused unless you pick it, and services
   that came with the phone, like TalkBack, are left alone.
 - **Quick Settings tile** for a one-tap manual switch.
@@ -51,10 +51,10 @@ Sidekick and switch on the ones to pause.
 
 ## How it works
 
-Developer options and USB debugging are the global settings `development_settings_enabled`
-and `adb_enabled`. Running accessibility services are listed in the secure setting
-`enabled_accessibility_services`. Apps can't change any of them unless they hold
-`WRITE_SECURE_SETTINGS`, which can only be granted over adb.
+Developer options, USB debugging and wireless debugging (Android 11+) are the global settings
+`development_settings_enabled`, `adb_enabled` and `adb_wifi_enabled`. Running accessibility services
+are listed in the secure setting `enabled_accessibility_services`. Apps can't change any of them
+unless they hold `WRITE_SECURE_SETTINGS`, which can only be granted over adb.
 
 - `LaunchActivity` is what the shortcuts open. It saves the current values, switches
   everything off, starts the watcher, waits for paused services to stop, then launches the real app.
@@ -73,7 +73,8 @@ and `adb_enabled`. Running accessibility services are listed in the secure setti
 - Opening the app from its normal icon skips Sidekick. Use the shortcut, the in-app list or the tile.
 - If the app sends you to another app (a browser for a login, for example), Sidekick treats
   that as leaving and turns everything back on.
-- With USB debugging turned off, any adb or Shizuku connection drops while the app is open.
+- With USB or wireless debugging turned off, any adb or Shizuku connection over it drops while the app is open.
+- On a Wi-Fi network you haven't chosen to always allow, Android asks again when wireless debugging comes back on.
 - A paused accessibility service does nothing until you leave the protected app.
 - An app could detect developer mode some other way. Sidekick only changes the real settings.
 
@@ -85,6 +86,9 @@ Requires JDK 17 and the Android SDK.
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The debug build installs next to the release one as `io.github.n3p_tun3.sidekick.debug`, so use that
+name in the adb commands above. Its setup screen shows them with the right name.
 
 ## License
 

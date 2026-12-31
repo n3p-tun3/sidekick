@@ -21,13 +21,14 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * Turns off what protected apps object to (developer options, USB debugging, chosen accessibility services)
+ * Turns off what protected apps object to (developer options, USB and wireless debugging, chosen accessibility services)
  * and puts it back. State lives in SharedPreferences, so it survives the app being killed.
  */
 public final class Guard {
     private static final String TAG = "Sidekick";
     private static final String KEY_PROTECTED = "protected_packages";
     private static final String KEY_TOGGLE_ADB = "toggle_adb";
+    private static final String KEY_TOGGLE_WIFI_ADB = "toggle_wifi_adb";
     private static final String KEY_SETUP_DONE = "setup_done";
     private static final String KEY_PAUSE = "pause_services";
     private static final String KEY_THEME = "theme";
@@ -36,14 +37,18 @@ public final class Guard {
     private static final String KEY_HIDDEN_FOR = "hidden_for";
     private static final String KEY_SAVED_DEV = "saved_dev";
     private static final String KEY_SAVED_ADB = "saved_adb";
+    private static final String KEY_SAVED_WIFI_ADB = "saved_wifi_adb";
     private static final String KEY_SAVED_SERVICES = "saved_services";
 
     private static final String DEV = Settings.Global.DEVELOPMENT_SETTINGS_ENABLED;
     private static final String ADB = Settings.Global.ADB_ENABLED;
+    /** Hidden in the public SDK as Settings.Global.ADB_WIFI_ENABLED. Android 11+. */
+    private static final String ADB_WIFI = "adb_wifi_enabled";
     private static final String SERVICES = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES;
 
     static final Uri[] WATCHED = {
-            Settings.Global.getUriFor(DEV), Settings.Global.getUriFor(ADB), Settings.Secure.getUriFor(SERVICES)
+            Settings.Global.getUriFor(DEV), Settings.Global.getUriFor(ADB),
+            Settings.Global.getUriFor(ADB_WIFI), Settings.Secure.getUriFor(SERVICES)
     };
 
     public static final int THEME_SYSTEM = 0, THEME_LIGHT = 1, THEME_DARK = 2;
@@ -71,6 +76,11 @@ public final class Guard {
     public static boolean toggleAdb(Context c) { return prefs(c).getBoolean(KEY_TOGGLE_ADB, true); }
     public static void setToggleAdb(Context c, boolean on) { prefs(c).edit().putBoolean(KEY_TOGGLE_ADB, on).apply(); }
 
+    public static boolean hasWifiAdb() { return Build.VERSION.SDK_INT >= 30; }
+    /** Follows the USB debugging choice until the user makes one here, so nobody who kept adb on loses it. */
+    public static boolean toggleWifiAdb(Context c) { return hasWifiAdb() && prefs(c).getBoolean(KEY_TOGGLE_WIFI_ADB, toggleAdb(c)); }
+    public static void setToggleWifiAdb(Context c, boolean on) { prefs(c).edit().putBoolean(KEY_TOGGLE_WIFI_ADB, on).apply(); }
+
     public static boolean setupDone(Context c) { return prefs(c).getBoolean(KEY_SETUP_DONE, false); }
     public static void setSetupDone(Context c, boolean done) { prefs(c).edit().putBoolean(KEY_SETUP_DONE, done).apply(); }
 
@@ -97,6 +107,7 @@ public final class Guard {
 
     public static boolean devOptionsOn(Context c) { return read(c, DEV) == 1; }
     public static boolean adbOn(Context c) { return read(c, ADB) == 1; }
+    public static boolean wifiAdbOn(Context c) { return hasWifiAdb() && read(c, ADB_WIFI) == 1; }
 
     public static Set<String> enabledServices(Context c) {
         return ServiceList.parse(Settings.Secure.getString(c.getContentResolver(), SERVICES));
@@ -120,35 +131,40 @@ public final class Guard {
         if (!hasPermission(c)) return;
         SharedPreferences p = prefs(c);
         boolean again = isHidden(c);
-        int dev = read(c, DEV), adb = read(c, ADB);
-        boolean adbToo = toggleAdb(c);
+        int dev = read(c, DEV), adb = read(c, ADB), wifi = read(c, ADB_WIFI);
+        boolean adbToo = toggleAdb(c), wifiToo = toggleWifiAdb(c);
         Set<String> enabled = enabledServices(c), pause = ServiceList.common(enabled, pausedServices(c));
 
         // Saved before anything is switched off, so a crash half way can still be undone.
         SharedPreferences.Editor e = p.edit().putBoolean(KEY_HIDDEN, true).putString(KEY_HIDDEN_FOR, forPackage);
+        // When already hidden, only what came back on since is saved again; the rest keeps its original value.
         if (!again || dev != 0) e.putInt(KEY_SAVED_DEV, dev);
         if (!again || adbToo && adb != 0) e.putInt(KEY_SAVED_ADB, adbToo ? adb : -1);
+        if (!again || wifiToo && wifi != 0) e.putInt(KEY_SAVED_WIFI_ADB, wifiToo ? wifi : -1);
         Set<String> saved = again ? ServiceList.parse(p.getString(KEY_SAVED_SERVICES, null)) : Collections.emptySet();
         e.putString(KEY_SAVED_SERVICES, ServiceList.join(ServiceList.plus(saved, pause))).commit();
 
         if (!pause.isEmpty()) writeServices(c, ServiceList.minus(enabled, pause));
         if (adbToo && adb != 0) write(c, ADB, 0);
+        if (wifiToo && wifi != 0) write(c, ADB_WIFI, 0);
         if (dev != 0) write(c, DEV, 0);
-        Log.i(TAG, "hidden for " + forPackage + " (dev was " + dev + ", adb was " + adb + ", services paused: " + pause.size() + ")");
+        Log.i(TAG, "hidden for " + forPackage + " (dev was " + dev + ", adb was " + adb + ", wifi adb was " + wifi + ", services paused: " + pause.size() + ")");
     }
 
     static synchronized void restore(Context c) {
         if (!isHidden(c) || !hasPermission(c)) return;
         SharedPreferences p = prefs(c);
-        int dev = p.getInt(KEY_SAVED_DEV, 0), adb = p.getInt(KEY_SAVED_ADB, -1);
+        int dev = p.getInt(KEY_SAVED_DEV, 0), adb = p.getInt(KEY_SAVED_ADB, -1), wifi = p.getInt(KEY_SAVED_WIFI_ADB, -1);
         Set<String> services = new LinkedHashSet<>();
         for (String s : ServiceList.parse(p.getString(KEY_SAVED_SERVICES, null))) if (installed(c, s)) services.add(s);
 
         if (dev != 0) write(c, DEV, dev);
         if (adb > 0) write(c, ADB, adb);
+        // Android only allows wireless debugging while developer options are on.
+        if (wifi > 0 && devOptionsOn(c)) write(c, ADB_WIFI, wifi);
         if (!services.isEmpty()) writeServices(c, ServiceList.plus(enabledServices(c), services));
-        p.edit().putBoolean(KEY_HIDDEN, false).remove(KEY_HIDDEN_FOR).remove(KEY_SAVED_SERVICES).commit();
-        Log.i(TAG, "restored (dev=" + dev + ", adb=" + adb + ", services: " + services.size() + ")");
+        p.edit().putBoolean(KEY_HIDDEN, false).remove(KEY_HIDDEN_FOR).remove(KEY_SAVED_SERVICES).remove(KEY_SAVED_WIFI_ADB).commit();
+        Log.i(TAG, "restored (dev=" + dev + ", adb=" + adb + ", wifi adb=" + wifi + ", services: " + services.size() + ")");
     }
 
     public static synchronized void toggle(Context c) {

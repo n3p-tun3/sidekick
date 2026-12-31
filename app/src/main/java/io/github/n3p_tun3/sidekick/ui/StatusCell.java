@@ -65,10 +65,15 @@ final class StatusCell extends FrameLayout {
         on = s.devOn();
         title.setText(getContext().getString(on ? R.string.status_on : R.string.status_off), animate && Motion.rich());
         sub.setText(s.hiddenFor() != null ? getContext().getString(R.string.status_hidden_for, Apps.label(getContext(), s.hiddenFor()))
-                : getContext().getString(s.adbOn() ? R.string.status_usb_on : R.string.status_usb_off));
+                : getContext().getString(debugging(s)));
         toggle.setChecked(on, animate);
         setContentDescription(title.getText() + ", " + sub.getText());
         invalidate();
+    }
+
+    private static int debugging(GuardState s) {
+        if (s.adbOn()) return s.wifiAdbOn() ? R.string.status_usb_wifi_on : R.string.status_usb_on;
+        return s.wifiAdbOn() ? R.string.status_wifi_on : R.string.status_usb_off;
     }
 
     @Override
